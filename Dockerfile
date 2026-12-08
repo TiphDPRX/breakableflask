@@ -1,26 +1,30 @@
-FROM python:3.12-slim
+# Droits minimum pour le token GitHub du pipeline
+permissions:
+  contents: read
 
-# Mise à jour des paquets système pour corriger les CVE connues de l'image de base
-RUN apt-get update \
-    && apt-get upgrade -y \
-    && rm -rf /var/lib/apt/lists/*
+env:
+  IMAGE_NAME: breakableflask
+  # Version de Trivy connue comme saine (voir CVE-2026-33634)
+  TRIVY_VERSION: v0.69.3
 
-WORKDIR /app
+jobs:
+  Dependances:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Récupération du code
+        uses: actions/checkout@v4
 
-# Installation des dépendances Python
-COPY requirements.txt .
-RUN pip install --no-cache-dir --upgrade pip \
-    && pip install --no-cache-dir -r requirements.txt
-
-COPY main.py .
-
-# Ne pas exécuter l'application en root
-RUN useradd --create-home --shell /usr/sbin/nologin appuser
-USER appuser
-
-EXPOSE 4000
-
-HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/')" || exit 1
-
-CMD ["python", "main.py", "--address", "0.0.0.0", "--port", "4000"]
+      - name: Dependances - scan de requirements.txt avec Trivy
+        # v0.35.0 = seule version de trivy-action non compromise en mars 2026 (release immuable)
+        uses: aquasecurity/trivy-action@v0.35.0
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln
+          # On ne contrôle que requirements.txt (pas les drivers de BDD optionnels)
+          skip-files: database-requirements.txt
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          format: table
+          exit-code: '1'   # le job échoue si une vulnérabilité HIGH/CRITICAL est trouvée
