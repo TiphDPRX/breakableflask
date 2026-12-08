@@ -17,20 +17,6 @@ jobs:
       - name: Récupération du code
         uses: actions/checkout@v4
 
-      - name: Installation de Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      - name: Résolution des versions réellement installées
-        # Trivy ne sait analyser que des versions exactes (==) :
-        # on installe les dépendances puis on fige les versions obtenues
-        run: |
-          pip install -r requirements.txt
-          pip freeze > requirements.txt
-          echo "Versions qui seront analysées :"
-          cat requirements.txt
-
       - name: Dependances - scan de requirements.txt avec Trivy
         # v0.35.0 = seule version de trivy-action non compromise en mars 2026 (release immuable)
         uses: aquasecurity/trivy-action@v0.35.0
@@ -45,13 +31,38 @@ jobs:
           ignore-unfixed: true
           format: table
           exit-code: '1'   # le job échoue si une vulnérabilité HIGH/CRITICAL est trouvée
+
   Dockerfile:
     runs-on: ubuntu-latest
-    needs: Dependances
+    needs: Dependances   # ne s'exécute que si le job Dependances est OK
     steps:
-      - name: Test Dockerfile
-        run: |
-          echo "ecrire ici le scrypt de contrôle du Dockerfile"
+      - name: Récupération du code
+        uses: actions/checkout@v4
+
+      - name: Test Dockerfile - bonnes pratiques (misconfigurations)
+        uses: aquasecurity/trivy-action@v0.35.0
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          scan-type: config
+          scan-ref: Dockerfile
+          severity: CRITICAL,HIGH
+          exit-code: '1'
+
+      - name: Construction de l'image Docker
+        run: docker build -t ${{ env.IMAGE_NAME }}:${{ github.sha }} .
+
+      - name: Test Dockerfile - scan de l'image Docker
+        uses: aquasecurity/trivy-action@v0.35.0
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          scan-type: image
+          image-ref: ${{ env.IMAGE_NAME }}:${{ github.sha }}
+          scanners: vuln
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          format: table
+          exit-code: '1'
+
   Deploy:
     runs-on: ubuntu-latest
     needs: Dockerfile
